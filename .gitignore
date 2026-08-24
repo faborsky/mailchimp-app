@@ -1,0 +1,14 @@
+.env
+.env.bak
+.DS_Store
+venv/
+.venv/
+__pycache__/
+*.pyc
+.audience_cache.json
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+exports/
