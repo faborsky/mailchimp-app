@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import os
 
 from mchimp import api
 from mchimp.commands.common import parse_folder_id, read_html_file
-from mchimp.commands.files import process_html_images
-from mchimp.formatting import _die, _fmt_dt, _output_json, _truncate
+from mchimp.commands.files import find_html_images, process_html_images
+from mchimp.formatting import _die, _err, _fmt_dt, _output_json, _truncate
 
 
 def cmd_templates(args: argparse.Namespace) -> None:
@@ -39,7 +40,7 @@ def cmd_template_upload(args: argparse.Namespace) -> None:
     """Upload HTML file as a NEW template (direct write)."""
     html = read_html_file(args.file)
     if args.images_dir:
-        print("Processing images...")
+        _err("Processing images...")
         html = process_html_images(html, args.images_dir, parse_folder_id(args))
 
     result = api.api_post("/templates", {"name": args.name, "html": html})
@@ -58,21 +59,26 @@ def cmd_template_update(args: argparse.Namespace) -> None:
     if not args.file and not args.name:
         _die("ERROR: pass --file and/or --name — nothing to update.")
     patch: dict = {}
-    if args.file:
-        html = read_html_file(args.file)
-        if args.images_dir:
-            html = process_html_images(html, args.images_dir, parse_folder_id(args))
-        patch["html"] = html
+    html = read_html_file(args.file) if args.file else None
+    # Images are listed in the plan but uploaded only after --confirm:
+    # a dry-run must not publish anything on the CDN.
+    images = find_html_images(html, args.images_dir) if html and args.images_dir else []
     if args.name:
         patch["name"] = args.name
 
     plan = (f"  PATCH /templates/{args.template_id}\n"
             f"    New HTML: {args.file or '(unchanged)'}\n"
-            f"    New name: {args.name or '(unchanged)'}\n"
+            + (f"    Images to upload ({len(images)}): "
+               + ", ".join(os.path.basename(p) for p in images) + "\n" if images else "")
+            + f"    New name: {args.name or '(unchanged)'}\n"
             f"    ⚠ Draft campaigns built on this template keep their own copy —\n"
             f"      re-apply the template to refresh them.")
     if not api.gate(args, plan):
         return
+    if html is not None:
+        if args.images_dir:
+            html = process_html_images(html, args.images_dir, parse_folder_id(args))
+        patch["html"] = html
     result = api.api_patch(f"/templates/{args.template_id}", patch)
     output = {"template_id": result.get("id"), "name": result.get("name", ""),
               "status": "updated"}

@@ -38,6 +38,20 @@ příkazy CLI popisuje README.md.
 - **Obsah**: buď `settings.template_id`, nebo přímo `PUT /campaigns/{id}/content`
   s `{html}`. Content nastavený přes template se při pozdější změně template
   NEaktualizuje sám (kampaň drží kopii).
+- **Šablona se aplikuje jen JEDNOU — na kampaň bez obsahu** (ověřeno živě
+  2026-11-24, MF účet). Na draftu s obsahem (vč. každé repliky) se
+  `PUT /content {"template": {"id"}}` i `PATCH settings.template_id` přijmou,
+  `template_id` se změní, ale HTML zůstane staré.
+- **`PUT /content {html}` na kampani s `template_id` ≠ 0 se tiše vrátí**:
+  odpověď i GET hned po PUT ukážou nové HTML, za ~4 s ho Mailchimp
+  přegeneruje ze šablony. Plain text (pokud se přegeneroval) zůstane nový —
+  proto „úspěch" vypadá věrohodně a test e-mail přijde se starým HTML.
+  Na HTML kampani (`content_type: html`, `template_id` 0) i její replice
+  HTML drží. Nová prázdná kampaň hlásí `content_type: "template"` i bez
+  šablony — rozhoduje `template_id`.
+- **Plain text**: bez `plain_text` v PUT ho Mailchimp na template kampani
+  nepřegeneruje; `"plain_text": ""` vynutí přegenerování z nového HTML
+  (`null` = 400).
 - **Replikace**: `POST /campaigns/{id}/actions/replicate` → nový draft se vším
   (obsah, settings, targeting).
 - **Resend** (`/actions/create-resend`): jen ze **sent** kampaně; vytvoří
@@ -185,8 +199,18 @@ schemas):
   propisuje do `utm_campaign`. Prázdný string tracking vypne.
 - **Globální přepínač účtu „auto-tag všech kampaní" přes API NEEXISTUJE** —
   žádný account-settings endpoint není; nastavuje se jen v UI
-  (Integrations → Google Analytics). Když je globál zapnutý, per-kampaň pole
+  (Integrations → Google Analytics; jeho odpojení předvyplňování v dialogu
+  nezastaví, viz níže). Když je globál zapnutý, per-kampaň pole
   ho pro danou kampaň přepíše.
+- **UI dialog Settings & Tracking GA sám předvyplní** (ověřeno živě
+  2026-12-09, i s ODPOJENOU GA integrací — příčina v UI neznámá, vypnout
+  to nejde): draft uložený přes API s
+  `google_analytics: ""` ukáže v dialogu zaškrtnuté „Google Analytics link
+  tracking" s názvem vygenerovaným v čase otevření dialogu
+  (`<titulek>12_9_2026_7_28`). API dál vrací `""` — uloží se to až klikem
+  na Save. Click tracking dialog nechá vypnutý. Proto s `MAILCHIMP_TRACKING=off`
+  `test-email`, `campaign-send` a `campaign-schedule` tracking těsně před
+  akcí znovu vypnou (PATCH + read-back), pokud nedostanou `--keep-tracking`.
 - Sousední pole `tracking`: `opens`/`html_clicks`/`text_clicks` (defaultně
   true), `ecomm360`; `goal_tracking`, `salesforce`, `capsule`, `clicktale`
   jsou deprecated.

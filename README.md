@@ -1,293 +1,337 @@
-# Mailchimp CLI
+# Mailchimp App
 
-**Verze 3.0.0** · Python CLI pro správu Mailchimpu (kampaně, šablony, členové, segmentace, reporty) přes Marketing API v3.0 — stavěné pro orchestraci AI agentem (Claude Code) i pro vlastní automatizace.
+**🇬🇧 English** · [🇨🇿 Čeština](README.cs.md) · [🇪🇸 Español](i18n/README.es.md) · [🇧🇷 Português](i18n/README.pt-BR.md) · [🇩🇪 Deutsch](i18n/README.de.md) · [🇫🇷 Français](i18n/README.fr.md) · [🇨🇳 简体中文](i18n/README.zh-CN.md) · [🇯🇵 日本語](i18n/README.ja.md) · [🇸🇪 Svenska](i18n/README.sv.md) · [🇳🇴 Norsk](i18n/README.nb.md) · [🇩🇰 Dansk](i18n/README.da.md)
 
-Appka vznikla jako součást ekosystému kurzu [AI First](https://aifirst.cz) — praktická ukázka, jak si marketér může nechat AI postavit a řídit vlastní nástroje. Novinky sleduj přes **Watch → Custom → Releases** na GitHubu, changelog je v [CHANGELOG.md](CHANGELOG.md).
+A Python CLI for managing Mailchimp (campaigns, templates, members, segmentation, reports) through the Marketing API v3.0. For marketers and founders who want to run their newsletters through an AI agent (Claude Code) or their own scripts instead of clicking around Mailchimp.
 
-## 🆕 Co je nového (3.0.0)
+Author: [Jindřich Fáborský](https://www.faborsky.com)
 
-První veřejná verze — kompletní přepracování do open-source podoby:
+> 🆕 Current version **3.1.0**, release history in **[CHANGELOG.md](CHANGELOG.md)**. Want to hear about new versions? Set the repo to **Watch → Custom → Releases**.
 
-- **Funguje s libovolným Mailchimp účtem.** Audience se objevují automaticky (slug z názvu), výchozí odesílatel se bere z *campaign defaults* audience v Mailchimpu — žádná konfigurace v kódu.
-- **35 → 53 příkazů**: plánované odeslání `campaign-schedule` za stejnou tvrdou bránou jako send + stop verby `campaign-unschedule` / `campaign-cancel-send`; **A/B testy subjectů** (`--variate-subject`) vč. čtení výsledků `sub-reports`; **CRUD segmentů** (`segment-create/update/delete`, hromadné `segment-members-add/remove`); per-příjemce reporty **kdo klikl/otevřel/dostal** (`link-clickers`, `open-details`, `sent-to`, `email-activity`); `merge-fields`, `folders`, `search-campaigns`, `tag-search`, `account`.
-- **Google Analytics tracking kampaní**: `--ga-slug` na campaign-create/update (globální auto-tracking účtu přes API nejde — jen per kampaň).
-- **Bezpečnost a kvalita**: API klíč se nikdy nedostane do chybových výpisů (redakce), atomické zápisy cache, `--help`/`--version` fungují bez `.env`, `chmod 600 .env`, MIT licence, **105 offline testů**.
+> [!TIP]
+> **The app is free and it's yours.** Clone it, use it, rebuild it your way.
+>
+> Want to build tools like this for your own marketing? That's what I teach: **[faborsky.com](https://www.faborsky.com)**.
 
-Kompletní seznam změn: [CHANGELOG.md](CHANGELOG.md).
+## 🆕 What's new (3.1.0)
 
-## Dva způsoby, jak appku používat
+- **Several Mailchimp accounts in one `.env`**: `MAILCHIMP_API_KEY_<NAME>`, switched with `--account name` (see [Several Mailchimp accounts](#several-mailchimp-accounts)).
+- **Optional tracking policy `MAILCHIMP_TRACKING=off`** for teams that measure with their own UTM links: new campaigns without Mailchimp click tracking and GA tagging, plus a guard before test emails, sends and schedules (the Mailchimp UI pre-ticks GA on its own). See [Tracking](#google-analytics-and-tracking).
+- **`campaign-content-set` no longer reports a false success**: it verifies by read-back that the HTML really stuck, and refuses template-based drafts (Mailchimp would silently restore the template HTML a few seconds later).
+- **Images from `--images-dir`** are also uploaded from `background="…"` and CSS `url(...)`; `--json` always prints pure JSON on stdout.
+- **Tests**: 105 → 131.
 
-**A) Orchestrace přes Claude Code (doporučeno)** — appku řídí AI agent, ty zadáváš úkoly česky. Zkopíruj si tento prompt do Claude Code:
+## What was new in 3.0.0
 
-> Naklonuj si repo `https://github.com/faborsky/mailchimp-app.git` do `~/dev/mailchimp-app`, spusť `./setup.sh`, nainstaluj skill podle `skill/INSTALL.md` a proveď mě vyplněním `.env` (potřebuju Mailchimp API klíč — postup je v README v sekci „Získání API klíče"). Pak ověř funkčnost přes `./run.sh ping` a `./run.sh audiences`.
+The first public release: works with any Mailchimp account (audience slugs from names, sender from the audience's *campaign defaults*), 35 → 53 commands incl. scheduling (`campaign-schedule`), A/B subject tests, segment CRUD and per-recipient reports, API-key redaction and an MIT license.
 
-Skill `/mailchimp` pak umí celý newsletter workflow (šablona → draft → test → schválení → odeslání) se zabudovanými bezpečnostními pravidly (drafty-first, dry-run, send/schedule jen po explicitním schválení).
+Full list of changes: [CHANGELOG.md](CHANGELOG.md).
 
-**B) Vlastní automatizace** — CLI má stabilní `--json` výstupy, dry-run default a retry logiku, takže jde bezpečně volat ze skriptů, cronů nebo vlastních agentů:
+## Two ways to use the app
+
+**A) Orchestration through Claude Code (recommended).** An AI agent drives the app and you give it tasks in plain language. Copy this prompt into Claude Code:
+
+> Clone the repo `https://github.com/faborsky/mailchimp-app.git` into `~/dev/mailchimp-app`, run `./setup.sh`, install the skill following `skill/INSTALL.md` and walk me through filling in `.env` (I need a Mailchimp API key; the steps are in the README under "Getting an API key"). Then check that it works with `./run.sh ping` and `./run.sh audiences`.
+
+The `/mailchimp` skill then handles the whole newsletter workflow (template → draft → test → approval → send) with built-in safety rules (drafts first, dry-run, send/schedule only after explicit approval).
+
+**B) Your own automations.** The CLI has stable `--json` output, dry-run by default and retry logic, so you can safely call it from scripts, cron jobs or your own agents:
 
 ```bash
 ./run.sh reports --count 5 --json | jq '.[].open_rate'
-./run.sh members --audience newsletter --json > members.json     # PII — drž lokálně
-./run.sh campaign-create --audience newsletter --subject "Test"           # dry-run plán
-./run.sh campaign-create --audience newsletter --subject "Test" --confirm # zápis
+./run.sh members --audience newsletter --json > members.json     # PII, keep it local
+./run.sh campaign-create --audience newsletter --subject "Test"           # dry-run plan
+./run.sh campaign-create --audience newsletter --subject "Test" --confirm # write
 ```
 
-## Požadavky
+## Requirements
 
 - Python 3.9+
-- Mailchimp účet (free tarif stačí na všechno kromě `campaign-cancel-send`)
+- A Mailchimp account (the free plan covers everything except `campaign-cancel-send`)
 
-## Instalace
+## Installation
 
 ```bash
 git clone https://github.com/faborsky/mailchimp-app.git
 cd mailchimp-app
-./setup.sh            # vytvoří .venv, nainstaluje závislosti, založí .env
-# vyplň MAILCHIMP_API_KEY v .env (viz níže)
-./run.sh ping         # test funkčnosti
-./run.sh audiences    # první čtení + cache slugů audiencí
+./setup.sh            # creates .venv, installs dependencies, creates .env
+# fill in MAILCHIMP_API_KEY in .env (see below)
+./run.sh ping         # smoke test
+./run.sh audiences    # first read + audience slug cache
 ```
 
 ### Windows
 
-Skripty `setup.sh`/`run.sh` jsou bashové — na Windows použij **Git Bash** (součást [Git for Windows](https://git-scm.com/download/win)) nebo **WSL** a postup výše funguje beze změny. Alternativně čistý PowerShell:
+`setup.sh`/`run.sh` are bash scripts. On Windows use **Git Bash** (part of [Git for Windows](https://git-scm.com/download/win)) or **WSL** and the steps above work unchanged. Plain PowerShell alternative:
 
 ```powershell
 git clone https://github.com/faborsky/mailchimp-app.git; cd mailchimp-app
 python -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-copy .env.example .env      # vyplň API klíč
+copy .env.example .env      # fill in the API key
 python mailchimp_cli.py ping
 ```
 
-## Získání API klíče krok za krokem
+## Getting an API key, step by step
 
-Mailchimp má nejjednodušší autentizaci, jakou u marketingových API potkáš: **jeden API klíč, který nevyprší**. Žádné OAuth, žádné schvalování, žádná obnova tokenů.
+Mailchimp has the simplest authentication you'll find among marketing APIs: **one API key that never expires**. No OAuth, no app review, no token refresh.
 
-1. Přihlas se do [Mailchimpu](https://admin.mailchimp.com) → klikni na **ikonu profilu** (vlevo dole) → **Account & billing**.
-2. **Extras → API keys** → **Create A Key** → pojmenuj ho (např. „CLI") a zkopíruj hodnotu — **zobrazí se jen jednou**.
-3. Vlož klíč do `.env` jako `MAILCHIMP_API_KEY`. Hotovo — server prefix (`us1`–`us21`… datacentrum tvého účtu) si CLI odvodí automaticky z koncovky klíče (`...-usXX`); `MAILCHIMP_SERVER` vyplňuj jen v netypickém případě, kdy klíč koncovku nemá.
-4. Výchozí odesílatel (from name + reply-to) se bere z **Audience → Settings → Campaign defaults** — nastav si je tam jednou a `campaign-create` je pak nebude chtít opakovat.
+1. Log in to [Mailchimp](https://admin.mailchimp.com) → click your **profile icon** (bottom left) → **Account & billing**.
+2. **Extras → API keys** → **Create A Key** → name it (e.g. "CLI") and copy the value. **It is shown only once.**
+3. Put the key into `.env` as `MAILCHIMP_API_KEY`. Done. The CLI derives the server prefix (`us1`–`us21`…, your account's data center) from the key's suffix (`...-usXX`); set `MAILCHIMP_SERVER` only in the unusual case that your key has no suffix.
+4. The default sender (from name + reply-to) comes from **Audience → Settings → Campaign defaults**. Set it there once and `campaign-create` won't ask for it again.
 
-> **Bezpečnost:** API klíč patří **výhradně do `.env`** (je v `.gitignore`, setup mu nastaví práva 600). Nikdy ho nedávej do kódu, gitu ani chatu. Klíč má plná práva k účtu — kdyby unikl, v Account & billing → API keys ho okamžitě revokuj.
+### Several Mailchimp accounts
 
-## Bezpečnostní model
+Another account = another line in `.env`: `MAILCHIMP_API_KEY_<NAME>=…` (e.g. `MAILCHIMP_API_KEY_SHOP`). Select it with `--account shop` (before or after the command: `./run.sh --account shop reports`, `./run.sh reports --account shop`) or with the env var `MAILCHIMP_ACCOUNT=shop`. Without the flag the default `MAILCHIMP_API_KEY` is used. Each account has its own slug cache (`.audience_cache.<name>.json`).
 
-1. **Kampaně vznikají VŽDY jako draft.** Nic se neposílá automaticky.
-2. **Zápisy jedou defaultně jako dry-run** — vypíší plán a nic neprovedou. Provádí až `--confirm`. Výjimky (přímý zápis, protože jsou benigní a časté): `template-upload`, `image-upload`, `test-email`.
-3. **Odeslání = jediný příkaz `campaign-send`** s tvrdou bránou: musí dostat `--confirm-subject` s PŘESNÝM subjectem kampaně, kampaň musí být draft a musí projít Mailchimp send-checklistem (`--force` přebije jen checklist, nikdy subject).
-4. **Plánované odeslání = `campaign-schedule`** — stejná tvrdá brána jako send (přesný subject + draft + checklist) plus kontrola času (UTC, jen čtvrthodiny). Stop verby `campaign-unschedule` a `campaign-cancel-send` odeslání jen zastavují.
-5. Exporty členů a per-příjemce reporty obsahují e-maily (PII) — držet lokálně, necommitovat.
-6. Destruktivní kroky mají brzdy navíc: `campaign-delete` smaže ne-draft jen s `--force` (přišel bys o reporty), `segment-delete` statického segmentu chce `--force` (statický segment = tag!). Permanentní mazání členů záměrně neexistuje (GDPR výmazy patří do UI).
+### Tracking (optional)
 
-### Rate limity
+`MAILCHIMP_TRACKING=off` in `.env` (applies to all accounts) = campaigns without Mailchimp click tracking and GA tagging; opens are still tracked. Useful when you measure with your own UTM links. Without the variable, Mailchimp's defaults apply. Details in [Google Analytics and tracking](#google-analytics-and-tracking).
 
-Mailchimp povoluje **10 souběžných spojení**; při 429/5xx CLI opakuje s back-offem 2/5/15 s a respektuje `Retry-After`. Server má timeout 120 s na request. Velké čtení (export členů) CLI stránkuje automaticky po 1000 řádcích a ořezává přes `fields`, ať zbytečně nepřenáší data.
+> **Security:** the API key belongs **only in `.env`** (it's in `.gitignore`, setup sets its permissions to 600). Never put it in code, git or a chat. The key has full access to the account; if it leaks, revoke it right away under Account & billing → API keys.
 
-## Příkazy (53)
+## Safety model
 
-### Setup & účet
+1. **Campaigns are ALWAYS created as drafts.** Nothing is sent automatically.
+2. **Writes default to a dry-run**: they print a plan and do nothing. Only `--confirm` executes. Exceptions (direct writes, because they are benign and frequent): `template-upload`, `image-upload`, `test-email`.
+3. **Sending = the single command `campaign-send`** with a hard gate: it needs `--confirm-subject` with the campaign's EXACT subject line, the campaign must be a draft and it must pass Mailchimp's send checklist (`--force` overrides the checklist only, never the subject).
+4. **Scheduled sending = `campaign-schedule`**: the same hard gate as send (exact subject + draft + checklist) plus a time check (UTC, quarter-hours only). The stop verbs `campaign-unschedule` and `campaign-cancel-send` only ever stop delivery.
+5. Member exports and per-recipient reports contain email addresses (PII). Keep them local, never commit them.
+6. Destructive steps have extra brakes: `campaign-delete` deletes a non-draft only with `--force` (you'd lose its reports), `segment-delete` on a static segment requires `--force` (a static segment is a tag!). Permanent member deletion intentionally doesn't exist (GDPR erasure belongs in the UI).
 
-| Příkaz | Popis |
-|--------|-------|
-| `ping` | Health check API + klíče |
-| `account` | Snapshot účtu (plán, celkový počet kontaktů) |
-| `audiences` | Seznam audiencí se statistikami; obnoví cache slugů |
-| `growth-history --audience <slug> [--months N]` | Měsíční růst báze (total + delta) |
+### Rate limits
 
-### Targeting data (stavební kameny segmentace)
+Mailchimp allows **10 concurrent connections**; on 429/5xx the CLI retries with 2/5/15 s back-off and honours `Retry-After`. The server times out requests after 120 s. Large reads (member exports) are paginated automatically 1000 rows at a time and trimmed with `fields` so no data is transferred needlessly.
 
-| Příkaz | Popis |
-|--------|-------|
-| `tags --audience <slug>` | Tagy (statické segmenty) s počty členů a id |
-| `tag-search --audience <slug> --name "vip"` | Hledání tagů podle názvu |
-| `groups --audience <slug>` | Interest groups (kategorie/skupina) s id a počty |
-| `segments --audience <slug>` | Uložené segmenty (bez tagů) |
+## Commands (53)
 
-### Segmenty (CRUD)
+### Setup & account
 
-| Příkaz | Popis |
-|--------|-------|
-| `segment-create --audience <slug> --name "X" --static [--email a@b.cz,…]` [write] | Nový STATICKÝ segment (= nový tag), volitelně rovnou s členy |
-| `segment-create --audience <slug> --name "X" --tag VIP --not-group "Novinky"` [write] | Nový uložený segment z podmínek (stejné flagy jako cílení kampaní) |
-| `segment-update --audience <slug> --segment-id N [--name "Y"] [podmínky]` [write] | Přejmenování / nové podmínky uloženého segmentu |
-| `segment-delete --audience <slug> --segment-id N [--force]` [write] | Smazání segmentu — **statický = tag, chce `--force`!** |
-| `segment-members-add --audience <slug> --segment-id N --email a@b.cz,…` [write] | Hromadné přidání členů do statického segmentu (tagu) |
-| `segment-members-remove --audience <slug> --segment-id N --email a@b.cz,…` [write] | Hromadné odebrání členů ze statického segmentu |
+| Command | Description |
+|---------|-------------|
+| `ping` | API + key health check |
+| `account` | Account snapshot (plan, total contacts) |
+| `audiences` | Audiences with stats; refreshes the slug cache |
+| `growth-history --audience <slug> [--months N]` | Monthly list growth (total + delta) |
 
-### Kampaně
+### Targeting data (segmentation building blocks)
 
-| Příkaz | Popis |
-|--------|-------|
-| `campaigns [--status save\|paused\|schedule\|sending\|sent] [--audience <slug>] [--count N]` | Seznam kampaní vč. draftů |
-| `campaign-get --campaign-id ID` | Detail kampaně (vč. segment_text, GA trackingu a A/B variant) |
-| `campaign-create` [write] | Založí DRAFT (regular či A/B) — viz Cílení a A/B níže |
-| `campaign-update` [write] | Změna subjectu/from/reply-to/šablony/cílení/GA draftu; `--clear-segment` zruší segment |
-| `campaign-content-get --campaign-id ID [--out file.html]` | Stáhne HTML kampaně |
-| `campaign-content-set --campaign-id ID --file x.html [--images-dir dir]` [write] | Nastaví HTML přímo (bez šablony) |
-| `campaign-replicate --campaign-id ID` [write] | Duplikát kampaně jako nový draft |
-| `campaign-resend --campaign-id ID [--type to_non_openers\|to_new_subscribers\|to_non_clickers\|to_non_purchasers]` [write] | Vytvoří resend DRAFT ze sent kampaně |
-| `campaign-delete --campaign-id ID [--force]` [write] | Smaže draft (sent jen s `--force` — přijdeš o reporty!) |
-| `test-email --campaign-id ID --email a@b.cz[,c@d.cz]` | Testovací e-mail (přímý zápis) |
+| Command | Description |
+|---------|-------------|
+| `tags --audience <slug>` | Tags (static segments) with member counts and ids |
+| `tag-search --audience <slug> --name "vip"` | Search tags by name |
+| `groups --audience <slug>` | Interest groups (category/group) with ids and counts |
+| `segments --audience <slug>` | Saved segments (without tags) |
+
+### Segments (CRUD)
+
+| Command | Description |
+|---------|-------------|
+| `segment-create --audience <slug> --name "X" --static [--email a@b.com,…]` [write] | New STATIC segment (= a new tag), optionally with members |
+| `segment-create --audience <slug> --name "X" --tag VIP --not-group "News"` [write] | New saved segment from conditions (same flags as campaign targeting) |
+| `segment-update --audience <slug> --segment-id N [--name "Y"] [conditions]` [write] | Rename / new conditions for a saved segment |
+| `segment-delete --audience <slug> --segment-id N [--force]` [write] | Delete a segment. **Static = tag, needs `--force`!** |
+| `segment-members-add --audience <slug> --segment-id N --email a@b.com,…` [write] | Bulk-add members to a static segment (tag) |
+| `segment-members-remove --audience <slug> --segment-id N --email a@b.com,…` [write] | Bulk-remove members from a static segment |
+
+### Campaigns
+
+| Command | Description |
+|---------|-------------|
+| `campaigns [--status save\|paused\|schedule\|sending\|sent] [--audience <slug>] [--count N]` | Campaigns incl. drafts |
+| `campaign-get --campaign-id ID` | Campaign detail (incl. segment_text, GA tracking and A/B variants) |
+| `campaign-create` [write] | Creates a DRAFT (regular or A/B), see Targeting and A/B below |
+| `campaign-update` [write] | Change a draft's subject/from/reply-to/targeting/GA; `--clear-segment` removes the segment. `--template-id` exits with an error: Mailchimp won't switch the template on a draft that has content (see below) |
+| `campaign-content-get --campaign-id ID [--out file.html]` | Download the campaign HTML |
+| `campaign-content-set --campaign-id ID --file x.html [--images-dir dir]` [write] | Replace a draft's HTML (plain text is regenerated) and verify it by read-back after 8 s. Refuses a template-based draft (incl. its replica): Mailchimp would silently restore the template HTML a few seconds later |
+| `campaign-replicate --campaign-id ID` [write] | Duplicate a campaign as a new draft |
+| `campaign-resend --campaign-id ID [--type to_non_openers\|to_new_subscribers\|to_non_clickers\|to_non_purchasers]` [write] | Create a resend DRAFT from a sent campaign |
+| `campaign-delete --campaign-id ID [--force]` [write] | Delete a draft (sent only with `--force`, and you lose the reports!) |
+| `test-email --campaign-id ID --email a@b.com[,c@d.com] [--keep-tracking]` | Test email (direct write); with `MAILCHIMP_TRACKING=off` it first turns GA and click tracking off on a draft |
 | `send-checklist --campaign-id ID` | Send-readiness checklist (read-only) |
-| `search-campaigns --query "text"` | Full-textové hledání kampaní |
-| `campaign-send --campaign-id ID --confirm-subject "<přesný subject>" [--force]` | **ODEŠLE kampaň** — tvrdá brána |
+| `search-campaigns --query "text"` | Full-text campaign search |
+| `campaign-send --campaign-id ID --confirm-subject "<exact subject>" [--force] [--keep-tracking]` | **SENDS the campaign**, hard-gated; with `MAILCHIMP_TRACKING=off` it first turns GA and click tracking off (`--keep-tracking` leaves them) |
 
-### Plánování odeslání
+### Scheduling
 
-| Příkaz | Popis |
-|--------|-------|
-| `campaign-schedule --campaign-id ID --schedule-time 2026-09-01T18:00:00+02:00 --confirm-subject "…" [--timewarp \| --batch-count N --batch-delay MIN] [--force]` | **NAPLÁNUJE odeslání** — stejná tvrdá brána jako send; čas s timezone, jen čtvrthodiny (:00/:15/:30/:45 UTC) |
-| `campaign-unschedule --campaign-id ID` [write] | Zruší naplánované odeslání → kampaň zpět na draft |
-| `campaign-cancel-send --campaign-id ID` [write] | Zastaví probíhající rozesílku (jen Mailchimp Pro) |
+| Command | Description |
+|---------|-------------|
+| `campaign-schedule --campaign-id ID --schedule-time 2026-09-01T18:00:00+02:00 --confirm-subject "…" [--timewarp \| --batch-count N --batch-delay MIN] [--force] [--keep-tracking]` | **SCHEDULES the send**, same hard gate as send; time with a timezone, quarter-hours only (:00/:15/:30/:45 UTC) |
+| `campaign-unschedule --campaign-id ID` [write] | Cancel a scheduled send → the campaign goes back to draft |
+| `campaign-cancel-send --campaign-id ID` [write] | Stop a delivery in progress (Mailchimp Pro only) |
 
-#### Cílení kampaně (campaign-create / campaign-update / segment-create)
+#### New content for an existing draft
+
+`campaign-content-set` works only on an HTML draft (`template_id` 0: a new
+empty draft or a draft whose HTML was already set by content-set, and their
+replicas). On a template-based draft Mailchimp accepts the PUT, returns the
+new HTML for ~1 s and then regenerates it from the template; re-assigning the
+template (`PUT {template}` or `PATCH settings.template_id`) does nothing on a
+draft that has content. To get a new newsletter body from a template:
 
 ```bash
-# Jen členové s tagem:
-./run.sh campaign-create --audience newsletter --subject "…" --tag Zakaznik --confirm
-
-# Členové s tagem A, kteří NEmají tag B (negace):
-… --tag Zakaznik --not-tag odhlaseni-akci
-
-# Skupina (interest group), s kategorií při nejednoznačnosti:
-… --group "Týdenní novinky"
-… --group "Co vám má chodit/Novinky z produktu"
-
-# Kombinace, OR místo AND:
-… --tag A --tag B --match any
-
-# Uložený segment (nelze kombinovat s --tag/--group):
-… --segment "Aktivní čtenáři"    # nebo --segment 12345
+./run.sh template-upload --file new.html --name "Newsletter 2026-12" --images-dir ./images --json
+./run.sh campaign-create --audience <slug> --template-id <new id> --subject "…" [targeting] --confirm
 ```
 
-Flagy `--tag/--not-tag/--group/--not-group` jsou opakovatelné; `--match all` (default) = AND, `--match any` = OR. Dry-run plán vypíše rozřešené podmínky — zkontroluj před `--confirm`. Po vytvoření CLI vypíše `recipient_count` (chvíli se dopočítává; jistotu dá `send-checklist`).
+`--json` always prints pure JSON on stdout (the dry-run plan too: `{"dry_run": true, "plan": …}`);
+progress messages (image uploads) go to stderr.
 
-#### A/B test subjectu (variate kampaň)
+#### Campaign targeting (campaign-create / campaign-update / segment-create)
 
 ```bash
-# 2-8 variant subjectu; default: 50% báze dostane test, vítěze vybereš ručně
-./run.sh campaign-create --audience newsletter \
-  --variate-subject "Novinky ze světa AI" \
-  --variate-subject "5 věcí, které vám tento týden utekly" --confirm
+# Only members with a tag:
+./run.sh campaign-create --audience newsletter --subject "…" --tag Customer --confirm
 
-# Automatický vítěz podle openů po 4 hodinách, test na 30 % báze:
+# Members with tag A who do NOT have tag B (negation):
+… --tag Customer --not-tag opted-out-of-promos
+
+# Interest group, with its category when ambiguous:
+… --group "Weekly news"
+… --group "What you want to receive/Product news"
+
+# Combination, OR instead of AND:
+… --tag A --tag B --match any
+
+# Saved segment (can't be combined with --tag/--group):
+… --segment "Active readers"    # or --segment 12345
+```
+
+`--tag/--not-tag/--group/--not-group` are repeatable; `--match all` (default) = AND, `--match any` = OR. The dry-run plan prints the resolved conditions; check them before `--confirm`. After creating the campaign the CLI prints `recipient_count` (it takes a moment to compute; `send-checklist` has the reliable number).
+
+#### A/B subject test (variate campaign)
+
+```bash
+# 2-8 subject variants; default: 50% of the list gets the test, you pick the winner manually
+./run.sh campaign-create --audience newsletter \
+  --variate-subject "News from the world of AI" \
+  --variate-subject "5 things you missed this week" --confirm
+
+# Automatic winner by opens after 4 hours, test on 30% of the list:
 … --variate-winner opens --variate-wait-hours 4 --variate-test-size 30
 
-# Výsledky variant po odeslání:
+# Variant results after sending:
 ./run.sh sub-reports --campaign-id abc123
 ```
 
-`campaign-send`/`campaign-schedule` u A/B kampaně přijmou v `--confirm-subject` kteroukoli z variant.
+For an A/B campaign, `campaign-send`/`campaign-schedule` accept any of the variants in `--confirm-subject`.
 
-#### Google Analytics tracking
+#### Google Analytics and tracking
 
 ```bash
-# Per kampaň — slug se objeví v utm_campaign:
-./run.sh campaign-create … --ga-slug "zarijovy-newsletter"
-./run.sh campaign-update --campaign-id ID --ga-slug ""      # vypne GA tracking
+# Per campaign, the slug shows up in utm_campaign:
+./run.sh campaign-create … --ga-slug "september-newsletter"
+./run.sh campaign-update --campaign-id ID --ga-slug ""      # turns GA tracking off
 ```
 
-Globální „auto-tag všech kampaní" je jen v UI účtu (Integrations → Google Analytics) — API ho neumí nastavit; `--ga-slug` řídí tracking per kampaň.
+The global "auto-tag all campaigns" switch exists only in the account UI (Integrations → Google Analytics). The API can't set it; `--ga-slug` controls tracking per campaign.
 
-### Šablony
+**`MAILCHIMP_TRACKING=off`** (in `.env`): `campaign-create` creates campaigns with click tracking (`html_clicks`/`text_clicks`) off and an empty GA tag; opens stay on. The Settings & Tracking dialog in the Mailchimp UI, however, pre-ticks GA on every campaign by itself (even with the GA integration disconnected), and clicking Save there stores it. That's why `test-email` (on a draft), `campaign-send` and `campaign-schedule` turn tracking off again right before acting and verify it by read-back; if that fails, they refuse. `--keep-tracking` keeps tracking you set on purpose (`--ga-slug`).
 
-| Příkaz | Popis |
-|--------|-------|
-| `templates [--count N]` | Seznam user šablon |
-| `template-upload --file x.html --name "X" [--images-dir dir] [--folder-id ID]` | Nová šablona (přímý zápis); s `--images-dir` nahraje obrázky a přepíše relativní `src` |
-| `template-update --template-id ID [--file x.html] [--name "X"]` [write] | Přepíše HTML/jméno šablony (drafty postavené na šabloně se samy neaktualizují) |
-| `template-delete --template-id ID` [write] | Smaže šablonu |
+### Templates
 
-### Členové
+| Command | Description |
+|---------|-------------|
+| `templates [--count N]` | User templates |
+| `template-upload --file x.html --name "X" [--images-dir dir] [--folder-id ID]` | New template (direct write); with `--images-dir` it uploads the images and rewrites relative paths in `src=`, `background=` and CSS `url(...)`. Only image files inside `--images-dir` are uploaded; anything else is skipped with a warning |
+| `template-update --template-id ID [--file x.html] [--name "X"]` [write] | Replace a template's HTML/name (drafts built from the template are not updated) |
+| `template-delete --template-id ID` [write] | Delete a template |
 
-| Příkaz | Popis |
-|--------|-------|
-| `members --audience <slug> [--tag X]` | Export členů s opt-in datem + tagy (read-only, PII) |
-| `member-get --email a@b.cz [--audience <slug>] [--activity]` | Detail člena; bez `--audience` hledá napříč audiencemi |
-| `member-tag --audience <slug> --email a@b.cz[,…] --tag X [--tag Y] [--remove]` [write] | Přidá/odebere tag(y) členům |
-| `member-add --audience <slug> --email a@b.cz --status subscribed\|pending [--merge FNAME=Jana] [--tag X]` [write] | Upsert člena (`pending` = double opt-in; existujícím status nepřepisuje) |
-| `member-archive --audience <slug> --email a@b.cz` [write] | Archivuje člena (vratné; permanentní mazání záměrně není) |
-| `merge-fields --audience <slug>` | Merge fieldy audience (KEYe pro `member-add --merge`) |
+### Members
 
-### Reporty
+| Command | Description |
+|---------|-------------|
+| `members --audience <slug> [--tag X]` | Member export with opt-in date + tags (read-only, PII) |
+| `member-get --email a@b.com [--audience <slug>] [--activity]` | Member detail; without `--audience` it searches all audiences |
+| `member-tag --audience <slug> --email a@b.com[,…] --tag X [--tag Y] [--remove]` [write] | Add/remove tag(s) on members |
+| `member-add --audience <slug> --email a@b.com --status subscribed\|pending [--merge FNAME=Jane] [--tag X]` [write] | Upsert a member (`pending` = double opt-in; never overwrites an existing member's status) |
+| `member-archive --audience <slug> --email a@b.com` [write] | Archive a member (reversible; permanent deletion intentionally doesn't exist) |
+| `merge-fields --audience <slug>` | The audience's merge fields (KEYs for `member-add --merge`) |
 
-| Příkaz | Popis |
-|--------|-------|
-| `reports [--count N] [--audience <slug>]` | Poslední sent kampaně s klíčovými metrikami |
-| `report --campaign-id ID` \| `report --latest --audience <slug>` | Kompletní report jedné kampaně vč. top odkazů |
-| `click-details --campaign-id ID` \| `--latest --audience <slug>` | Kliky per URL (výkon rubrik přes utm_content) |
-| `sub-reports --campaign-id ID` | Výsledky A/B variant (open/click rate per varianta) |
-| `unsubscribes --campaign-id ID` \| `--latest --audience <slug>` | Kdo se odhlásil + důvod (PII) |
-| `domain-performance --campaign-id ID` \| `--latest --audience <slug>` | Doručitelnost per doména (gmail.com, seznam.cz…) |
-| `abuse-reports --campaign-id ID` \| `--latest --audience <slug>` | Spam stížnosti (PII) |
+### Reports
 
-### Per-příjemce reporty (PII — držet lokálně)
+| Command | Description |
+|---------|-------------|
+| `reports [--count N] [--audience <slug>]` | Recent sent campaigns with key metrics |
+| `report --campaign-id ID` \| `report --latest --audience <slug>` | Full report for one campaign incl. top links |
+| `click-details --campaign-id ID` \| `--latest --audience <slug>` | Clicks per URL (section performance via utm_content) |
+| `sub-reports --campaign-id ID` | A/B variant results (open/click rate per variant) |
+| `unsubscribes --campaign-id ID` \| `--latest --audience <slug>` | Who unsubscribed + reason (PII) |
+| `domain-performance --campaign-id ID` \| `--latest --audience <slug>` | Deliverability per domain (gmail.com, outlook.com…) |
+| `abuse-reports --campaign-id ID` \| `--latest --audience <slug>` | Spam complaints (PII) |
 
-| Příkaz | Popis |
-|--------|-------|
-| `link-clickers --campaign-id ID --url "clanek-a"` (nebo `--link-id`) | **KDO klikl** na konkrétní odkaz — ideální pro následné tagování |
-| `open-details --campaign-id ID` | Kdo otevřel + kolikrát |
-| `sent-to --campaign-id ID` | Kdo kampaň dostal + stav doručení |
-| `email-activity --campaign-id ID [--since ISO] [--email a@b.cz]` | Časová osa událostí (open/click/bounce) per příjemce |
+### Per-recipient reports (PII, keep local)
+
+| Command | Description |
+|---------|-------------|
+| `link-clickers --campaign-id ID --url "article-a"` (or `--link-id`) | **WHO clicked** a specific link, ideal for tagging them afterwards |
+| `open-details --campaign-id ID` | Who opened + how many times |
+| `sent-to --campaign-id ID` | Who received the campaign + delivery status |
+| `email-activity --campaign-id ID [--since ISO] [--email a@b.com]` | Event timeline (open/click/bounce) per recipient |
 
 ### File Manager
 
-| Příkaz | Popis |
-|--------|-------|
-| `image-upload --file x.png [--folder-id ID]` | Nahraje obrázek, vrátí CDN URL (přímý zápis) |
-| `files [--count N]` | Seznam souborů ve File Manageru |
-| `folders [--type campaign\|template\|file]` | Složky s id (pro `--folder-id` flagy) |
+| Command | Description |
+|---------|-------------|
+| `image-upload --file x.png [--folder-id ID]` | Upload an image, returns the CDN URL (direct write) |
+| `files [--count N]` | Files in the File Manager |
+| `folders [--type campaign\|template\|file]` | Folders with ids (for `--folder-id` flags) |
 
-## Typický workflow: newsletter
+## Typical workflow: newsletter
 
 ```bash
-# 1. Nahraj šablonu (obrázky se nahrají a přepíšou automaticky)
+# 1. Upload the template (images are uploaded and rewritten automatically)
 ./run.sh template-upload --file newsletter.html --name "Newsletter 2026-09" --images-dir ./images --json
 
-# 2. Založ draft cílený na skupinu (dry-run → zkontroluj → --confirm)
+# 2. Create a draft targeted at a group (dry-run → check → --confirm)
 ./run.sh campaign-create --audience newsletter --subject "…" --preview-text "…" \
-  --template-id 12345 --group "Týdenní novinky" --ga-slug "newsletter-2026-09"
+  --template-id 12345 --group "Weekly news" --ga-slug "newsletter-2026-09"
 ./run.sh campaign-create … --confirm --json
 
-# 3. Testovací e-mail + checklist
+# 3. Test email + checklist
 ./run.sh test-email --campaign-id abc123 --email test@example.com
 ./run.sh send-checklist --campaign-id abc123
 
-# 4. Odeslání hned (jen po explicitním schválení!) …
-./run.sh campaign-send --campaign-id abc123 --confirm-subject "…přesný subject…"
-#    … nebo naplánované na úterý 18:00 českého času:
+# 4. Send now (only after explicit approval!) …
+./run.sh campaign-send --campaign-id abc123 --confirm-subject "…exact subject…"
+#    … or schedule it for Tuesday 6 pm Prague time:
 ./run.sh campaign-schedule --campaign-id abc123 --schedule-time 2026-09-01T18:00:00+02:00 \
-  --confirm-subject "…přesný subject…"
+  --confirm-subject "…exact subject…"
 
-# 5. Druhý den: výkon + kdo klikl na hlavní článek
+# 5. Next day: performance + who clicked the main article
 ./run.sh report --latest --audience newsletter
-./run.sh link-clickers --latest --audience newsletter --url "hlavni-clanek"
+./run.sh link-clickers --latest --audience newsletter --url "main-article"
 ```
 
-## Skill pro Claude Code (/mailchimp)
+## Claude Code skill (/mailchimp)
 
-V `skill/mailchimp/` je operátorská skill s newsletter workflow a bezpečnostními pravidly (drafty-first, dry-run, send i schedule jen po explicitním schválení v konverzaci). Instalace: [skill/INSTALL.md](skill/INSTALL.md).
+`skill/mailchimp/` contains an operator skill with the newsletter workflow, a campaign playbook and safety rules (drafts first, dry-run, send and schedule only after explicit approval in the conversation). Installation: [skill/INSTALL.md](skill/INSTALL.md).
 
-## Testy
+## Tests
 
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest tests/
 ```
 
-Suite (105 testů) pokrývá bezpečnostní mechanismy (redakce API klíče, tvrdé brány send/schedule vč. A/B variant, dry-run gate, retry politiku, PII shaping členů) — běží kompletně offline, bez credentials.
+The suite (131 tests) covers the safety mechanisms (API-key redaction, the send/schedule hard gates incl. A/B variants, the dry-run gate, the tracking guard, retry policy, member PII shaping). It runs fully offline, without credentials.
 
-## Dokumentace
+## Documentation
 
-- [CHANGELOG.md](CHANGELOG.md) — historie verzí (sleduj přes Watch → Custom → Releases)
-- [docs/api-notes.md](docs/api-notes.md) — reálné chování Marketing API (segmentační schémata, limity, quirky)
-- [CLAUDE.md](CLAUDE.md) — orientace pro AI agenty (struktura kódu, safety, release checklist)
+- [CHANGELOG.md](CHANGELOG.md): version history (follow via Watch → Custom → Releases)
+- [docs/api-notes.md](docs/api-notes.md): how the Marketing API actually behaves, incl. live-verified quirks (segmentation schemas, limits, templates)
+- [skill/mailchimp/mailchimp-campaign-playbook.md](skill/mailchimp/mailchimp-campaign-playbook.md): campaign playbook for an AI agent (targeting, testing, sending, measuring)
+- [CLAUDE.md](CLAUDE.md): orientation for AI agents (code structure, safety, release checklist)
 
-## Chyby a náměty
+## Bugs and ideas
 
-Něco nefunguje nebo chybí? Založ **GitHub Issue**. Pull requesty vítány — repo je primárně výukové, drž se stylu okolního kódu a přilož test.
+If something is broken or missing, open a **GitHub Issue**. Pull requests are welcome; the repo is primarily for learning. Match the style of the surrounding code and include a test.
 
-## Licence
+## License
 
 [MIT](LICENSE) © 2026 Jindřich Fáborský
+
+## Author
+
+[Jindřich Fáborský](https://www.faborsky.com), marketer and educator from Prague. I teach marketers to build their own tools with AI.

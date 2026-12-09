@@ -27,8 +27,8 @@ Skill volá aplikaci přes placeholder `<MAILCHIMP_APP_DIR>`. Nahraď ho
 ```bash
 # macOS — uprav cestu za = na svoji
 APP_DIR="$HOME/dev/mailchimp-app"
-sed -i '' "s#<MAILCHIMP_APP_DIR>#$APP_DIR#g" ~/.claude/skills/mailchimp/SKILL.md
-# na Linuxu: sed -i "s#<MAILCHIMP_APP_DIR>#$APP_DIR#g" ~/.claude/skills/mailchimp/SKILL.md
+sed -i '' "s#<MAILCHIMP_APP_DIR>#$APP_DIR#g" ~/.claude/skills/mailchimp/*.md
+# na Linuxu: sed -i "s#<MAILCHIMP_APP_DIR>#$APP_DIR#g" ~/.claude/skills/mailchimp/*.md
 ```
 
 ### 3) Ověř
@@ -41,12 +41,17 @@ spouští jen po tvém výslovném schválení.
 
 ## Doplň si skill o své vlastní know-how (doporučeno!)
 
-Skill je **schválně univerzální**. Největší hodnotu dostaneš, když si do
-`~/.claude/skills/mailchimp/` přidáš vlastní referenční dokument (např.
-`moje-audience.md`): svoje audience slugy a k čemu slouží, tagy a jejich
-význam, skupiny, pravidla from-name, tón subjectů. Odkaž na něj ze `SKILL.md`.
+Skill je **schválně univerzální**: mechanika, bezpečnostní pravidla a obecný
+playbook kampaní (`mailchimp-campaign-playbook.md`), žádná tvoje strategie.
+Největší hodnotu dostaneš, když si do `~/.claude/skills/mailchimp/` přidáš
+vlastní referenční dokument (např. `moje-audience.md`): svoje audience slugy
+a k čemu slouží, tagy a jejich význam, skupiny, pravidla from-name, tón
+subjectů, jak stavíš šablony. Připiš ho do sekce **Load Reference Documents**
+v `SKILL.md`.
 
 ## Aktualizace skillu
 
-Když stáhneš novější verzi repa, zopakuj krok 1 (přepíše starou verzi)
-a krok 2 (znovu nastav cestu).
+Nová verze appky může přinést i novou verzi skillu. Po `git pull` zkopíruj
+jen soubory z repa (`SKILL.md`, `mailchimp-campaign-playbook.md`) a zopakuj
+krok 2. Svoje vlastní soubory nepřepisuj (jen znovu připiš odkaz na ně do
+`SKILL.md`).

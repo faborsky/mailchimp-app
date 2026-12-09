@@ -29,6 +29,10 @@ load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 API_KEY = os.getenv("MAILCHIMP_API_KEY", "")
 SERVER = os.getenv("MAILCHIMP_SERVER", "")
+# Named account ("" = default). Extra accounts live in the same .env as
+# MAILCHIMP_API_KEY_<NAME> (+ optional MAILCHIMP_SERVER_<NAME>) and get their
+# own audience cache. Selected via --account NAME or MAILCHIMP_ACCOUNT.
+ACCOUNT = ""
 
 _RETRY_DELAYS = [2, 5, 15]  # seconds; used for 429/5xx
 
@@ -46,6 +50,43 @@ def derive_server(api_key: str, server: str = "") -> str:
 
 SERVER = derive_server(API_KEY, SERVER)
 BASE_URL = f"https://{SERVER}.api.mailchimp.com/3.0"
+
+
+def _env_suffix(name: str) -> str:
+    return "".join(ch if ch.isalnum() else "_" for ch in name.upper())
+
+
+def configured_accounts() -> list[str]:
+    """Names of the extra accounts present in the environment (lowercase)."""
+    prefix = "MAILCHIMP_API_KEY_"
+    return sorted(k[len(prefix):].lower() for k, v in os.environ.items()
+                  if k.startswith(prefix) and v)
+
+
+def select_account(name: str | None) -> None:
+    """Switch the module config to a named account (None/"" = default key)."""
+    global API_KEY, SERVER, BASE_URL, ACCOUNT
+    name = (name or "").strip().lower()
+    if not name or name == "default":
+        return
+    suffix = _env_suffix(name)
+    key = os.getenv(f"MAILCHIMP_API_KEY_{suffix}", "")
+    if not key:
+        known = ", ".join(configured_accounts()) or "none"
+        _die(f"ERROR: unknown account '{name}' — MAILCHIMP_API_KEY_{suffix} not set in .env "
+             f"(configured extra accounts: {known}).")
+    ACCOUNT = name
+    API_KEY = key
+    SERVER = derive_server(key, os.getenv(f"MAILCHIMP_SERVER_{suffix}", ""))
+    BASE_URL = f"https://{SERVER}.api.mailchimp.com/3.0"
+
+
+def tracking_off() -> bool:
+    """MAILCHIMP_TRACKING=off (in .env) → campaigns keep Mailchimp click
+    tracking + GA tagging OFF (for teams measuring with their own UTM links):
+    campaign-create stores it that way and the delivery verbs re-check it.
+    Unset → Mailchimp's own defaults, untouched."""
+    return os.getenv("MAILCHIMP_TRACKING", "").strip().lower() == "off"
 
 
 def check_config() -> None:
@@ -193,7 +234,8 @@ def paginate(endpoint: str, collection_key: str, params: dict[str, Any] | None =
 # ---------------------------------------------------------------------------
 
 def _cache_path() -> str:
-    return os.path.join(BASE_DIR, ".audience_cache.json")
+    name = f".audience_cache.{_env_suffix(ACCOUNT).lower()}.json" if ACCOUNT else ".audience_cache.json"
+    return os.path.join(BASE_DIR, name)
 
 
 def _write_json_atomic(path: str, data: object) -> None:
@@ -306,6 +348,11 @@ def gate(args, plan: str) -> bool:
     """
     if getattr(args, "confirm", False):
         return True
+    if getattr(args, "json", False):
+        # --json promises machine-readable stdout, dry-run included.
+        print(json.dumps({"dry_run": True, "plan": plan.strip("\n"),
+                          "hint": "Add --confirm to execute."}, ensure_ascii=False, indent=2))
+        return False
     print("DRY RUN — nothing written. Plan:")
     print(plan)
     print("\nAdd --confirm to execute.")

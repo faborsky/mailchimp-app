@@ -21,7 +21,10 @@ def cmd_audiences(args: argparse.Namespace) -> None:
     """List all audiences with stats; refreshes the slug cache."""
     slug_map, lists = api.refresh_audience_cache(extra_fields="lists.stats")
     if not lists:
-        print("No audiences found.")
+        if args.json:
+            _output_json([])
+        else:
+            print("No audiences found.")
         return
 
     slug_by_id = {entry["id"]: slug for slug, entry in slug_map.items()}

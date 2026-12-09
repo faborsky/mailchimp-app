@@ -3,6 +3,52 @@
 Formát vychází z [Keep a Changelog](https://keepachangelog.com/), verzování
 [SemVer](https://semver.org/). Verze žije v `mchimp/__init__.py`.
 
+## [3.1.0] — 2026-12-09 — víc účtů, volitelný tracking, ověřený obsah 🔒
+
+### Přidáno
+
+- **Víc Mailchimp účtů v jednom `.env`**: `MAILCHIMP_API_KEY_<JMENO>`
+  (+ volitelně `MAILCHIMP_SERVER_<JMENO>`), výběr přes `--account JMENO`
+  (před i za příkazem) nebo `MAILCHIMP_ACCOUNT`. Každý účet má vlastní cache
+  slugů `.audience_cache.<jmeno>.json`.
+- **Volitelná politika trackingu `MAILCHIMP_TRACKING=off`** (v `.env`, platí
+  pro všechny účty) pro týmy, které měří vlastními UTM: `campaign-create`
+  zakládá kampaně s vypnutým měřením prokliků a GA tagy (otevření zůstávají)
+  a `test-email` (u draftu), `campaign-send` a `campaign-schedule` to těsně
+  před akcí znovu vypnou — dialog Settings & Tracking v UI Mailchimpu GA sám
+  předvyplní a klik na Save ho uloží. Změnu ověří read-backem, jinak akci
+  odmítnou. `--keep-tracking` vědomý tracking (např. `--ga-slug`) zachová.
+  Bez proměnné se chování nemění (výchozí nastavení Mailchimpu).
+
+### Bezpečnost
+
+- **Šablona už nemůže nahrát cizí soubor z disku.** `--images-dir`
+  (`template-upload`, `template-update`, `campaign-content-set`) nahrává
+  jen soubory s příponou obrázku, které leží uvnitř zadané složky. Odkazy
+  s `../`, absolutní cestou, symlinkem ven nebo na dokument (PDF, CSV…)
+  přeskočí s varováním. Dřív by HTML od cizího autora mohlo nahrát
+  libovolný soubor na veřejné CDN Mailchimpu.
+- **`template-update` nahrává obrázky až po `--confirm`.** Dry-run je jen
+  vypíše v plánu; dřív je nahrál už při náhledu.
+
+### Opravy
+
+- **`campaign-content-set` už nehlásí falešný úspěch.** Na draftu postaveném
+  na šabloně (typicky replika newsletteru) Mailchimp HTML za ~4 s potichu
+  vrátil ze šablony a test e-mail odešel se starým tělem. Příkaz takový
+  draft teď odmítne s návodem (template-upload → nový `campaign-create
+  --template-id`); na HTML draftu posílá `plain_text: ""` (přegenerování
+  plain textu) a po 8 s ověří read-backem, že HTML i plain text opravdu
+  sedí — jinak skončí chybou.
+- **`campaign-update --template-id` skončí chybou** místo tichého PATCH,
+  který obsah draftu nikdy nezměnil.
+- **Obrázky z `--images-dir`** se nahrávají i z `background="…"` a CSS
+  `url(...)` (inline style i `<style>`), nejen z `<img src>`.
+- **`--json` = čisté JSON na stdoutu** u všech příkazů: dry-run plán jako
+  `{"dry_run": true, "plan": …}`, průběh uploadu obrázků a výpis
+  send-checklist chyb na stderr, `campaign-content-get --out --json` a
+  prázdné `audiences --json` vrací JSON.
+
 ## [3.0.0] — 2026-08-24 — první veřejná verze 🌍
 
 Kompletní příprava na open-source: generalizace na libovolný Mailchimp účet,

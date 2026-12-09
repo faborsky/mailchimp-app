@@ -33,34 +33,90 @@ def upload_image(filepath: str, folder_id: int | None = None) -> dict[str, str]:
     }
 
 
-def process_html_images(html: str, images_dir: str, folder_id: int | None = None) -> str:
-    """Find relative image src paths in HTML, upload them, replace with URLs."""
+# Relative image references that end up in an email: <img src>, the legacy
+# `background=` table/td attribute, and CSS `url(...)` (inline style or
+# <style> block, e.g. a CTA button background-image).
+_ATTR_IMG = re.compile(r'(\b(?:src|background)\s*=\s*(["\']))([^"\']+)(\2)', re.IGNORECASE)
+_CSS_URL = re.compile(r'(url\(\s*(["\']?))([^"\')]+?)(\2\s*\))', re.IGNORECASE)
+_SKIP_PREFIXES = ("http://", "https://", "//", "data:", "cid:", "*|", "#", "mailto:")
+# Only image files are ever uploaded: a template referencing ../../contract.pdf
+# must not publish that document on Mailchimp's public CDN.
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp")
+
+
+def _local_image(ref: str, root: str) -> str | None:
+    """Map an HTML image reference to a real file INSIDE `root` (the
+    --images-dir, already realpath'd). Remote/merge-tag refs → None silently;
+    absolute paths, escapes out of `root` (../, symlinks), non-image files
+    and missing files → None with a warning on stderr."""
+    if ref.lower().startswith(_SKIP_PREFIXES):
+        return None
+    if os.path.isabs(ref) or ref.startswith("~"):
+        _err(f"WARNING: Absolute image path refused, skipping: {ref}")
+        return None
+    real = os.path.realpath(os.path.join(root, ref))
+    if os.path.commonpath([real, root]) != root:
+        _err(f"WARNING: Image path outside --images-dir refused, skipping: {ref}")
+        return None
+    if not real.lower().endswith(_IMAGE_EXTS):
+        _err(f"WARNING: Not an image file ({', '.join(_IMAGE_EXTS)}), skipping: {ref}")
+        return None
+    if not os.path.isfile(real):
+        _err(f"WARNING: Image not found, skipping: {real}")
+        return None
+    return real
+
+
+def _images_root(images_dir: str) -> str:
     images_dir = os.path.expanduser(images_dir)
     if not os.path.isdir(images_dir):
         _die(f"ERROR: Images directory not found: {images_dir}")
+    return os.path.realpath(images_dir)
 
-    src_pattern = re.compile(r'(src=["\'])([^"\']+)(["\'])')
+
+def find_html_images(html: str, images_dir: str) -> list[str]:
+    """Local image files the HTML would upload — no network (for dry-run plans)."""
+    root = _images_root(images_dir)
+    found: list[str] = []
+    for rx in (_ATTR_IMG, _CSS_URL):
+        for m in rx.finditer(html):
+            path = _local_image(m.group(3).strip(), root)
+            if path and path not in found:
+                found.append(path)
+    return found
+
+
+def process_html_images(html: str, images_dir: str, folder_id: int | None = None) -> str:
+    """Upload every relative image referenced by the HTML (src=, background=,
+    CSS url(...)) to File Manager and rewrite the references to CDN URLs.
+
+    Only image files inside `images_dir` are uploaded (see _local_image).
+    Progress goes to stderr so `--json` stdout stays parseable.
+    """
+    root = _images_root(images_dir)
+
     uploaded: dict[str, str] = {}
 
-    def replace_src(match: re.Match[str]) -> str:
-        prefix, src, suffix = match.group(1), match.group(2), match.group(3)
-        # Skip absolute URLs, data URIs, and Mailchimp merge tags
-        if src.startswith(("http://", "https://", "data:", "*|")):
-            return match.group(0)
-        if src in uploaded:
-            return f"{prefix}{uploaded[src]}{suffix}"
-        local_path = os.path.join(images_dir, src)
-        if not os.path.exists(local_path):
-            _err(f"WARNING: Image not found, skipping: {local_path}")
-            return match.group(0)
+    def _resolve(ref: str) -> str | None:
+        if ref in uploaded:
+            return uploaded[ref]
+        local_path = _local_image(ref, root)
+        if local_path is None:
+            return None
         info = upload_image(local_path, folder_id)
-        uploaded[src] = info["full_size_url"]
-        print(f"  Uploaded: {src} -> {info['full_size_url']}")
-        return f"{prefix}{info['full_size_url']}{suffix}"
+        uploaded[ref] = info["full_size_url"]
+        _err(f"  Uploaded: {ref} -> {info['full_size_url']}")
+        return info["full_size_url"]
 
-    result = src_pattern.sub(replace_src, html)
-    print(f"  Total: {len(uploaded)} image(s) uploaded." if uploaded
-          else "  No relative images found in HTML.")
+    def _replace(match: re.Match[str]) -> str:
+        url = _resolve(match.group(3).strip())
+        if url is None:
+            return match.group(0)
+        return f"{match.group(1)}{url}{match.group(4)}"
+
+    result = _CSS_URL.sub(_replace, _ATTR_IMG.sub(_replace, html))
+    _err(f"  Total: {len(uploaded)} image(s) uploaded." if uploaded
+         else "  No relative images found in HTML.")
     return result
 
 

@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
+import time
 from datetime import datetime, timedelta, timezone
+from html import unescape
 from typing import Any
 
 from mchimp import api
 from mchimp.commands.common import parse_folder_id, read_html_file
 from mchimp.commands.files import process_html_images
 from mchimp.commands.targeting import build_segment_from_args
-from mchimp.formatting import _die, _fmt_dt, _output_json, _truncate
+from mchimp.formatting import _die, _err, _fmt_dt, _output_json, _truncate
 from mchimp.segmentation import describe_segment_opts
 
 CAMPAIGN_STATUSES = ["save", "paused", "schedule", "sending", "sent"]
@@ -222,7 +225,10 @@ def cmd_campaign_content_get(args: argparse.Namespace) -> None:
         out = os.path.expanduser(args.out)
         with open(out, "w", encoding="utf-8") as f:
             f.write(html)
-        print(f"HTML content ({len(html)} chars) written to {out}")
+        if args.json:
+            _output_json({"campaign_id": args.campaign_id, "out": out, "html_chars": len(html)})
+        else:
+            print(f"HTML content ({len(html)} chars) written to {out}")
         return
     if args.json:
         _output_json({"campaign_id": args.campaign_id, "html": html,
@@ -299,7 +305,17 @@ def cmd_campaign_create(args: argparse.Namespace) -> None:
         }
     else:
         settings["subject_line"] = args.subject
-    if ga_slug:
+    # MAILCHIMP_TRACKING=off: links are not rewritten to Mailchimp redirects
+    # and GA tagging stays empty (own UTM); opens stay on. --ga-slug is the
+    # deliberate exception. Unset → Mailchimp defaults (+ optional GA slug).
+    if api.tracking_off():
+        campaign_data["tracking"] = {
+            "opens": True,
+            "html_clicks": False,
+            "text_clicks": False,
+            "google_analytics": ga_slug or "",
+        }
+    elif ga_slug:
         campaign_data["tracking"] = {"google_analytics": ga_slug}
 
     if variate_subjects:
@@ -316,6 +332,8 @@ def cmd_campaign_create(args: argparse.Namespace) -> None:
             f"{subject_plan}\n"
             f"    From: {from_name} (reply-to {reply_to}) [{sender_source}]\n"
             + (f"    GA tracking slug: {ga_slug}\n" if ga_slug else "")
+            + ("    Tracking: opens on, Mailchimp click tracking OFF (MAILCHIMP_TRACKING=off)\n"
+               if api.tracking_off() else "")
             + f"    Template: {args.template_id or '(none — set content later)'}")
     if not api.gate(args, plan):
         return
@@ -340,6 +358,8 @@ def cmd_campaign_update(args: argparse.Namespace) -> None:
                              getattr(args, "segment", None)])
     if args.clear_segment and has_segment_flags:
         _die("ERROR: --clear-segment cannot be combined with segment flags.")
+    if args.template_id is not None:
+        _die(_TEMPLATE_ID_UNSUPPORTED)
 
     camp = _get_campaign(args.campaign_id)
     _require_draft(camp, "update")
@@ -351,8 +371,6 @@ def cmd_campaign_update(args: argparse.Namespace) -> None:
         value = getattr(args, flag, None)
         if value is not None:
             settings_patch[key] = value
-    if args.template_id is not None:
-        settings_patch["template_id"] = int(args.template_id)
 
     segment_opts = build_segment_from_args(args, list_id)
     patch: dict = {}
@@ -403,29 +421,133 @@ def cmd_campaign_update(args: argparse.Namespace) -> None:
     _print_summary(s)
 
 
+_TEMPLATE_ID_UNSUPPORTED = (
+    "ERROR: campaign-update --template-id is not supported.\n"
+    "  Mailchimp applies a template ONLY to a campaign that has no content yet.\n"
+    "  On an existing draft (incl. every replica) both PATCH settings.template_id\n"
+    "  and PUT /content {template} are accepted but the content stays unchanged\n"
+    "  (verified live 2026-11-24).\n"
+    "  Instead:\n"
+    "    • new body for this draft:  campaign-content-set --campaign-id ID --file new.html --confirm\n"
+    "    • fresh draft from template: campaign-create ... --template-id T --confirm"
+)
+
+
+def _visible_words(html: str) -> list[str]:
+    """Lower-cased words of the rendered text (no head/style/script/tags)."""
+    body = re.sub(r"(?is)<(head|style|script)\b[^>]*>.*?</\1>", " ", html)
+    text = unescape(re.sub(r"(?s)<[^>]+>", " ", body))
+    return re.findall(r"\w{3,}", text.lower())
+
+
+def _html_applied(sent: str, before: str, got: str) -> bool:
+    """Did Mailchimp really store `sent`? It appends its own footer and may
+    rewrite markup, so compare rendered words, not bytes."""
+    if sent.strip() == before.strip():
+        return True  # nothing to change — read-back can't tell, and needn't
+    if got == before:
+        return False
+    sent_words = set(_visible_words(sent))
+    if not sent_words:
+        return got.strip() != before.strip()
+    got_words = set(_visible_words(got))
+    return len(sent_words & got_words) / len(sent_words) >= 0.9
+
+
+_CONTENT_SETTLE_SECONDS = 8  # template re-render reverted HTML within ~4 s (live probe)
+
+_TEMPLATE_CONTENT_SET_UNSUPPORTED = (
+    "ERROR: campaign {cid} is built on template {tid} —\n"
+    "  refusing campaign-content-set. Mailchimp accepts PUT /content {{html}} on such\n"
+    "  a campaign, returns the new HTML for ~1 s, then re-renders it from the\n"
+    "  template: the HTML silently reverts, only the plain text keeps the new\n"
+    "  copy (verified live 2026-11-24). Re-applying a template does not help either.\n"
+    "  Working routes (both start a NEW draft; delete this one afterwards):\n"
+    "    A) HTML campaign:  campaign-create --audience SLUG [targeting] --subject ... --confirm\n"
+    "                       (no --template-id), then campaign-content-set --file new.html --confirm\n"
+    "    B) template route: template-upload --file new.html --name ...  →\n"
+    "                       campaign-create ... --template-id <new id> --confirm\n"
+    "  An HTML campaign can then be replicated and content-set freely."
+)
+
+
+def _visible_words(html: str) -> list[str]:
+    """Lower-cased words of the rendered text (no head/style/script/tags)."""
+    body = re.sub(r"(?is)<(head|style|script)\b[^>]*>.*?</\1>", " ", html)
+    text = unescape(re.sub(r"(?s)<[^>]+>", " ", body))
+    return re.findall(r"\w{3,}", text.lower())
+
+
+def _html_applied(sent: str, before: str, got: str) -> bool:
+    """Did Mailchimp really keep `sent`? It appends its own footer and may
+    rewrite markup, so compare rendered words, not bytes."""
+    if sent.strip() == before.strip():
+        return True  # nothing to change — read-back can't tell, and needn't
+    if got == before:
+        return False
+    sent_words, got_words = _visible_words(sent), set(_visible_words(got))
+    if not sent_words:
+        return got.strip() != before.strip()
+    if set(sent_words) != set(_visible_words(before)):
+        # The text changed: every new word must be there (catches one-word edits).
+        new_words = set(sent_words) - set(_visible_words(before))
+        if not new_words <= got_words:
+            return False
+    return len(set(sent_words) & got_words) / len(set(sent_words)) >= 0.9
+
+
 def cmd_campaign_content_set(args: argparse.Namespace) -> None:
-    """Set campaign HTML content directly from a file (no template)."""
+    """Replace an HTML draft's body from a file, verified by a delayed
+    read-back. Refuses template-based drafts (Mailchimp reverts them)."""
     camp = _get_campaign(args.campaign_id)
     _require_draft(camp, "set content on")
-
+    template_id = camp.get("settings", {}).get("template_id")
+    # template_id, not content_type: a brand-new empty draft also reports
+    # content_type "template" but takes HTML fine (live probe).
+    if template_id:
+        _die(_TEMPLATE_CONTENT_SET_UNSUPPORTED.format(cid=args.campaign_id, tid=template_id))
     html = read_html_file(args.file)
 
     plan = (f"  PUT /campaigns/{args.campaign_id}/content\n"
             f"    HTML: {args.file} ({len(html)} chars)\n"
-            f"    Images dir: {args.images_dir or '(none)'}")
+            f"    Plain text: regenerated by Mailchimp from the new HTML\n"
+            f"    Images dir: {args.images_dir or '(none)'}\n"
+            f"    Then: read-back after {_CONTENT_SETTLE_SECONDS} s that the content really changed")
     if not api.gate(args, plan):
         return
 
     if args.images_dir:
-        print("Processing images...")
+        _err("Processing images...")
         html = process_html_images(html, args.images_dir, parse_folder_id(args))
 
-    api.api_put(f"/campaigns/{args.campaign_id}/content", {"html": html})
-    output = {"campaign_id": args.campaign_id, "html_chars": len(html), "status": "content set"}
+    before = api.api_get(f"/campaigns/{args.campaign_id}/content")
+    # plain_text "" makes Mailchimp regenerate it from the new HTML.
+    api.api_put(f"/campaigns/{args.campaign_id}/content", {"html": html, "plain_text": ""})
+    # Read back only after async processing had a chance to undo the write.
+    time.sleep(_CONTENT_SETTLE_SECONDS)
+    after = api.api_get(f"/campaigns/{args.campaign_id}/content")
+
+    before_html, got_html = before.get("html", ""), after.get("html", "")
+    problems = []
+    if not _html_applied(html, before_html, got_html):
+        problems.append("HTML on the campaign is not the uploaded file")
+    text_changed = set(_visible_words(html)) != set(_visible_words(before_html))
+    if text_changed and after.get("plain_text", "") == before.get("plain_text", ""):
+        problems.append("plain-text part was not regenerated (still the old text)")
+    if problems:
+        _die("ERROR: Mailchimp accepted the PUT, but the read-back shows:\n"
+             + "".join(f"    • {p}\n" for p in problems)
+             + f"  Campaign {args.campaign_id} must NOT be tested/sent as is.\n"
+             + "  Check it in the UI: " + api.campaign_edit_url(camp.get("web_id", "")))
+
+    output = {"campaign_id": args.campaign_id, "html_chars": len(got_html),
+              "plain_text_chars": len(after.get("plain_text", "")),
+              "verified": True, "status": "content set"}
     if args.json:
         _output_json(output)
     else:
-        print(f"Content set on campaign {args.campaign_id} ({len(html)} chars).")
+        print(f"Content set on campaign {args.campaign_id} — verified by read-back "
+              f"(HTML {len(got_html)} chars, plain text {output['plain_text_chars']} chars).")
 
 
 def cmd_campaign_replicate(args: argparse.Namespace) -> None:
@@ -491,8 +613,52 @@ def cmd_campaign_delete(args: argparse.Namespace) -> None:
 # Test email (direct write — benign) and the HARD-GATED send
 # ---------------------------------------------------------------------------
 
+# MAILCHIMP_TRACKING=off: Mailchimp click tracking + GA tagging OFF (own UTM).
+# campaign-create stores it that way, but the UI "Settings & Tracking" dialog
+# pre-ticks GA link tracking and a Save there persists it — so the delivery
+# verbs re-check right before acting.
+_TRACKING_OFF: dict[str, Any] = {"html_clicks": False, "text_clicks": False,
+                                 "google_analytics": ""}
+
+
+def _tracking_drift(camp: dict[str, Any]) -> dict[str, Any]:
+    t = camp.get("tracking") or {}
+    return {k: t.get(k) for k, off in _TRACKING_OFF.items() if t.get(k, off) != off}
+
+
+def _enforce_tracking_off(camp: dict[str, Any], keep: bool, action: str) -> None:
+    """Turn GA tagging + Mailchimp click tracking off on a draft before
+    `action` (only with MAILCHIMP_TRACKING=off); --keep-tracking leaves a deliberate setup (e.g. --ga-slug) alone.
+    Verified by read-back — dies if Mailchimp did not take the change."""
+    if not api.tracking_off():
+        return
+    drift = _tracking_drift(camp)
+    if not drift:
+        return
+    cid = camp.get("id", "")
+    if keep:
+        _err(f"NOTE: tracking left as set (--keep-tracking): {drift}")
+        return
+    current = camp.get("settings", {})
+    settings = {k: current[k] for k in ("subject_line", "from_name", "reply_to")
+                if current.get(k)}
+    patch: dict[str, Any] = {"tracking": dict(_TRACKING_OFF)}
+    if settings:
+        patch["settings"] = settings
+    api.api_patch(f"/campaigns/{cid}", patch)
+    left = _tracking_drift(_get_campaign(cid))
+    if left:
+        _die(f"ERROR: could not turn tracking off before {action} (still {left}). "
+             f"Refusing to {action}; fix Settings & Tracking or pass --keep-tracking.")
+    _err(f"Tracking turned OFF before {action} (was {drift}) — own UTM only. "
+         f"Pass --keep-tracking to keep a deliberate setup.")
+
+
 def cmd_test_email(args: argparse.Namespace) -> None:
     """Send test email(s) for a campaign (direct write)."""
+    camp = _get_campaign(args.campaign_id)
+    if camp.get("status") in ("save", "paused"):
+        _enforce_tracking_off(camp, args.keep_tracking, "test-email")
     emails = [e.strip() for e in args.email.split(",")]
     api.api_post(f"/campaigns/{args.campaign_id}/actions/test",
                  {"test_emails": emails, "send_type": "html"})
@@ -524,11 +690,10 @@ def _checklist_gate(campaign_id: str, force: bool, action: str) -> None:
     """Mailchimp's own send-checklist must pass; --force overrides ONLY this."""
     checklist = api.api_get(f"/campaigns/{campaign_id}/send-checklist")
     if not checklist.get("is_ready", False) and not force:
-        print(f"ERROR: Campaign is NOT ready to {action} per Mailchimp send-checklist:",
-              flush=True)
+        _err(f"ERROR: Campaign is NOT ready to {action} per Mailchimp send-checklist:")
         for item in checklist.get("items", []):
             if item.get("type") in ("error", "warning"):
-                print(f"    [{item.get('type')}] {item.get('heading', '')}: {item.get('details', '')}")
+                _err(f"    [{item.get('type')}] {item.get('heading', '')}: {item.get('details', '')}")
         _die("  Fix the issues, or pass --force to override (not recommended).")
 
 
@@ -545,6 +710,7 @@ def cmd_campaign_send(args: argparse.Namespace) -> None:
              f"Only draft campaigns ('save') can be sent by this command.")
 
     _confirm_subject_gate(camp, args.confirm_subject, "send")
+    _enforce_tracking_off(camp, args.keep_tracking, "send")
     _checklist_gate(args.campaign_id, args.force, "send")
 
     api.api_post(f"/campaigns/{args.campaign_id}/actions/send")
@@ -618,6 +784,7 @@ def cmd_campaign_schedule(args: argparse.Namespace) -> None:
              f"(already scheduled? see campaign-unschedule).")
 
     subject = _confirm_subject_gate(camp, args.confirm_subject, "schedule")
+    _enforce_tracking_off(camp, args.keep_tracking, "schedule")
     _checklist_gate(args.campaign_id, args.force, "schedule")
 
     body: dict[str, Any] = {"schedule_time": when.isoformat()}

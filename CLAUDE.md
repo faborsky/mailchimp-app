@@ -3,8 +3,9 @@
 Python CLI (API v3.0) for campaigns, templates, members, segmentation and
 reports. Built to be driven by a human **and** by Claude Code: structured
 `--json` I/O, dry-run-by-default writes, hard-gated sending and scheduling.
-Used as the engine behind the `/mailchimp` skill. Czech user docs in
-README.md; this file + SKILL.md + code are English.
+Used as the engine behind the `/mailchimp` skill. User docs: README.md
+(English, canonical) + README.cs.md (Czech, full) + i18n/ (short); this
+file + skill + code are English; CHANGELOG + docs/api-notes.md are Czech.
 
 ## Setup
 
@@ -33,6 +34,14 @@ entrypoint.
   `folders`) + `common.py` shared helpers. No shared mutable module state.
 - `mchimp/cli.py` — argparse wiring via `_cmd()` (one call = parser + handler
   → parity by construction; `write=True` auto-adds `--confirm`).
+
+## Accounts
+
+Default key = `MAILCHIMP_API_KEY`. Extra accounts = `MAILCHIMP_API_KEY_<NAME>`
+(+ optional `MAILCHIMP_SERVER_<NAME>`) in the same `.env`, selected by
+`--account NAME` (top-level or per subcommand) or `MAILCHIMP_ACCOUNT`;
+`api.select_account()` swaps the module config before `check_config()`.
+Each named account has its own cache `.audience_cache.<name>.json`.
 
 ## Audiences
 
@@ -80,6 +89,12 @@ with neither defaults nor explicit flags it dies rather than invent a sender.
   must be a draft, Mailchimp send-checklist must pass (`--force` overrides
   checklist only). Per the skill, it runs only after the user's explicit
   in-session approval.
+- **Tracking policy `MAILCHIMP_TRACKING=off`** (`.env`, opt-in, all
+  accounts): `campaign-create` stores click tracking + GA tagging OFF, and
+  `test-email` (drafts), `campaign-send`, `campaign-schedule` turn them OFF
+  again right before acting (PATCH + read-back, refuse on failure) — the UI
+  Settings & Tracking dialog pre-ticks GA and a Save persists it.
+  `--keep-tracking` opts out. Unset = Mailchimp defaults, guard inactive.
 - **Scheduling is `campaign-schedule`** — the SAME hard gate as send, plus
   local time validation (explicit timezone required, UTC quarter-hours only,
   future only). Same explicit-approval rule as send. The stop verbs
@@ -115,6 +130,13 @@ with neither defaults nor explicit flags it dies rather than invent a sender.
   `timewarp` XOR `batch_delivery`, both paid features. `unschedule` works
   only on status `schedule`.
 - Template updates do NOT propagate to drafts built from the template.
+- **A template applies only to a campaign with NO content yet.** On a
+  template-based draft (incl. any replica) `PUT /content {html}` silently
+  reverts ~4 s later → `campaign-content-set` refuses `template_id` ≠ 0,
+  `campaign-update --template-id` always refuses. Content-set read-backs
+  after 8 s. New body from a template = `template-upload` → fresh
+  `campaign-create --template-id`.
+- `--json` ⇒ stdout is pure JSON (dry-run plan too); progress → stderr.
 - `growth-history.subscribed` is the cumulative month total, not the gain —
   the CLI computes the delta.
 - Resend drafts (`campaign-resend`) require a fully **sent** source campaign.
@@ -128,7 +150,7 @@ Full API behaviour and quirks: **[docs/api-notes.md](docs/api-notes.md)**.
 
 ```bash
 source .venv/bin/activate
-python -m pytest tests/ -q               # 105 offline tests, no HTTP
+python -m pytest tests/ -q               # 131 offline tests, no HTTP
 python scripts/check_docs_consistency.py # CLI ↔ docs ↔ skill consistency
 ```
 
@@ -139,8 +161,9 @@ API or `.env`.
 
 ## Release checklist
 
-Bump `__version__` in `mchimp/__init__.py` → update README (version line +
-🆕 section + command tables), CLAUDE.md (command count/index), CHANGELOG.md
+Bump `__version__` in `mchimp/__init__.py` → update README.md + README.cs.md
+(version line, 🆕 section, command tables; `i18n/` only when the quick start,
+main features or name change), CLAUDE.md (command count/index), CHANGELOG.md
 (new `## [x.y.z] — YYYY-MM-DD` entry), bundled skill → run
 `python scripts/check_docs_consistency.py` (must pass) → run
 `python -m pytest tests/ -q` (must pass) → commit → tag `vX.Y.Z` → GitHub
@@ -148,8 +171,10 @@ Release.
 
 ## Documentation map
 
-- **[README.md](README.md)** — full command reference, flags, worked examples (Czech).
+- **[README.md](README.md)** — full command reference, flags, worked examples (English, canonical); **[README.cs.md](README.cs.md)** — full Czech version. Read when changing commands/flags: both full READMEs change in the same commit.
 - **[docs/api-notes.md](docs/api-notes.md)** — how the Mailchimp API actually behaves.
 - **[CHANGELOG.md](CHANGELOG.md)** — version history.
 - **`skill/mailchimp/`** — the bundled Claude Code skill (`/mailchimp`),
-  single canonical generic copy. Install: `skill/INSTALL.md`.
+  single canonical GENERIC copy (SKILL.md + `mailchimp-campaign-playbook.md`);
+  never put the maintainer's accounts, audiences or house rules there.
+  Install: `skill/INSTALL.md`.

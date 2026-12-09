@@ -7,8 +7,9 @@ Spouštět před každým releasem (a klidně v CI):
 
 Kontroluje:
   1. každý příkaz z mchimp/cli.py (_cmd wiring) je zmíněný v README.md
+     (anglické, kanonické) i README.cs.md (plná česká verze)
   2. počet příkazů deklarovaný v CLAUDE.md ("## Commands (N, ...)") sedí
-  3. verze v mchimp/__init__.py je v README.md i CHANGELOG.md
+  3. verze v mchimp/__init__.py je v README.md, README.cs.md i CHANGELOG.md
   4. žádný dokument/skill nezmiňuje neexistující příkaz (fantom po přejmenování)
 
 Parser/dispatch parita je zaručená konstrukcí (_cmd() = parser + handler v
@@ -41,8 +42,10 @@ COMMAND_PREFIXES = (
     "open-", "sent-", "email-", "merge-", "tag-", "search-", "sub-",
 )
 
+FULL_READMES = ["README.md", "README.cs.md"]
+
 DOC_FILES = [
-    "README.md",
+    *FULL_READMES,
     "CLAUDE.md",
     "docs/api-notes.md",
     "skill/INSTALL.md",
@@ -58,11 +61,12 @@ def main() -> int:
     if not commands:
         errors.append("mchimp/cli.py: nenašel jsem žádné _cmd() registrace — změnil se wiring?")
 
-    # 1. každý příkaz zdokumentovaný v README
-    readme = (ROOT / "README.md").read_text()
-    undocumented = sorted(c for c in commands if f"`{c}`" not in readme and f"`{c} " not in readme)
-    if undocumented:
-        errors.append(f"README.md: nezdokumentované příkazy: {undocumented}")
+    # 1. každý příkaz zdokumentovaný v obou plných README
+    readmes = {rel: (ROOT / rel).read_text() for rel in FULL_READMES if (ROOT / rel).exists()}
+    for rel, text in readmes.items():
+        undocumented = sorted(c for c in commands if f"`{c}`" not in text and f"`{c} " not in text)
+        if undocumented:
+            errors.append(f"{rel}: nezdokumentované příkazy: {undocumented}")
 
     # 2. počet příkazů v CLAUDE.md
     claude = (ROOT / "CLAUDE.md").read_text()
@@ -75,8 +79,9 @@ def main() -> int:
     # 3. konzistence verze
     version = re.search(r'__version__ = "([^"]+)"',
                         (ROOT / "mchimp" / "__init__.py").read_text()).group(1)
-    if version not in readme:
-        errors.append(f"README.md: nezmiňuje aktuální verzi {version}")
+    for rel, text in readmes.items():
+        if version not in text:
+            errors.append(f"{rel}: nezmiňuje aktuální verzi {version}")
     if version not in (ROOT / "CHANGELOG.md").read_text():
         errors.append(f"CHANGELOG.md: nemá záznam pro verzi {version}")
 

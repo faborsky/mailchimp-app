@@ -45,6 +45,15 @@ user for the app path (the install step was skipped).
 - Member exports and per-recipient reports contain e-mail addresses (PII) —
   keep local, never commit.
 
+## Load Reference Documents
+
+- `mailchimp-campaign-playbook.md` (this folder) — read it before creating
+  a campaign: account gate, targeting (tags = state, groups = preference),
+  templates, A/B tests, test → approve → send, measurement (Mailchimp click
+  tracking vs own UTM), list hygiene, brief template.
+- Your own know-how files in this folder (audiences, tags, tone, templates),
+  if you added any — see `skill/INSTALL.md`.
+
 ## Commands overview
 
 Full reference: `<MAILCHIMP_APP_DIR>/README.md`. API behaviour:
@@ -102,6 +111,18 @@ verify them before `--confirm`.
 3. `test-email --campaign-id … --email <user's email>`
 4. Report template_id, campaign_id, Mailchimp UI link. The campaign is NOT sent.
 
+### New body for an existing draft (campaign-content-set)
+
+- `campaign-content-set` works only on HTML drafts (`template_id` 0). It
+  refuses template-based drafts — including a **replica** of a template
+  newsletter: Mailchimp silently reverts the HTML from the template within
+  ~4 s. `campaign-update --template-id` refuses too (no-op on drafts with content).
+- New body for a template newsletter = `template-upload` the new HTML →
+  `campaign-create --template-id <new id>` with the same targeting →
+  test-email → delete the old replica (dry-run → approve).
+- Success = `"verified": true` (read-back after 8 s). A read-back error
+  means: do NOT test or send that draft.
+
 ### Send (EXPLICIT approval only)
 
 Triggered ONLY when the user explicitly says to send. Never infer it.
@@ -141,5 +162,11 @@ action.
 - A/B testing: `campaign-create --variate-subject "A" --variate-subject "B"`;
   results via `sub-reports` after sending.
 - GA tracking per campaign: `--ga-slug` (account-wide auto-track is UI-only).
+- `MAILCHIMP_TRACKING=off` in the app's `.env` = the user measures with own
+  UTM links: new campaigns get click tracking + GA tagging OFF, and
+  `test-email` / `campaign-send` / `campaign-schedule` turn them off again
+  before acting (the UI dialog pre-ticks GA and a Save stores it). Pass
+  `--keep-tracking` only for a deliberate `--ga-slug` campaign. Click reports
+  (`click-details`, `link-clickers`) are empty for such campaigns.
 - Next-day performance: `report --latest --audience <slug>`; who clicked a
   specific link: `link-clickers --url <substring>` (then e.g. `member-tag`).

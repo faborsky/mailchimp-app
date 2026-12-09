@@ -126,6 +126,8 @@ def _cmd(sub, name: str, func, help_: str, *, write: bool = False):
         sp.add_argument("--confirm", action="store_true",
                         help="Actually write (default: dry-run plan)")
     sp.add_argument("--json", action="store_true", help="JSON output")
+    sp.add_argument("--account", default=argparse.SUPPRESS,
+                    help="Named account (MAILCHIMP_API_KEY_<NAME> in .env); default key if omitted")
     sp.set_defaults(func=func)
     return sp
 
@@ -154,6 +156,9 @@ def build_parser() -> argparse.ArgumentParser:
                "the real subject line).",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("--account", default=None,
+                        help="Named account (MAILCHIMP_API_KEY_<NAME> in .env), e.g. 'mf'. "
+                             "Also via MAILCHIMP_ACCOUNT. Default: MAILCHIMP_API_KEY")
     sub = parser.add_subparsers(dest="command", required=True)
 
     # ----- Setup & audiences ----------------------------------------------
@@ -253,7 +258,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--preview-text", default=None)
     sp.add_argument("--from-name", default=None)
     sp.add_argument("--reply-to", default=None)
-    sp.add_argument("--template-id", default=None)
+    sp.add_argument("--template-id", default=None,
+                    help="NOT SUPPORTED (Mailchimp ignores it on drafts with content) — "
+                         "use campaign-content-set; kept only to fail loudly")
     sp.add_argument("--ga-slug", dest="ga_slug", default=None,
                     help="Google Analytics tracking slug ('' disables GA tracking)")
     sp.add_argument("--clear-segment", action="store_true",
@@ -265,7 +272,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", help="Write HTML to this file")
 
     sp = _cmd(sub, "campaign-content-set", cmd_campaign_content_set,
-              "Set campaign HTML directly from file (no template)", write=True)
+              "Replace an HTML draft's body from a file (read-back verified; refuses template drafts)", write=True)
     sp.add_argument("--campaign-id", required=True)
     sp.add_argument("--file", required=True, help="Path to HTML file")
     sp.add_argument("--images-dir", help="Directory with images (replaces relative src paths)")
@@ -289,6 +296,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = _cmd(sub, "test-email", cmd_test_email, "Send test email for a campaign (direct write)")
     sp.add_argument("--campaign-id", required=True)
     sp.add_argument("--email", required=True, help="Test email address(es), comma-separated")
+    sp.add_argument("--keep-tracking", action="store_true",
+                    help="With MAILCHIMP_TRACKING=off: keep GA tagging / click "
+                         "tracking as set instead of turning it OFF")
 
     sp = _cmd(sub, "send-checklist", cmd_send_checklist, "Send-readiness checklist (read-only)")
     sp.add_argument("--campaign-id", required=True)
@@ -301,6 +311,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Exact subject line of the campaign, as a safety confirmation")
     sp.add_argument("--force", action="store_true",
                     help="Override a NOT-ready send-checklist (not recommended)")
+    sp.add_argument("--keep-tracking", action="store_true",
+                    help="With MAILCHIMP_TRACKING=off: keep GA tagging / click "
+                         "tracking as set instead of turning it OFF")
 
     # campaign-schedule shares campaign-send's hard gate — no generic --confirm.
     sp = _cmd(sub, "campaign-schedule", cmd_campaign_schedule,
@@ -320,6 +333,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Minutes between batches (with --batch-count)")
     sp.add_argument("--force", action="store_true",
                     help="Override a NOT-ready send-checklist (not recommended)")
+    sp.add_argument("--keep-tracking", action="store_true",
+                    help="With MAILCHIMP_TRACKING=off: keep GA tagging / click "
+                         "tracking as set instead of turning it OFF")
 
     sp = _cmd(sub, "campaign-unschedule", cmd_campaign_unschedule,
               "Cancel a scheduled send — campaign returns to draft", write=True)
@@ -456,6 +472,7 @@ def main() -> None:
     # parse_args first: --help/--version must work before .env is filled in.
     parser = build_parser()
     args = parser.parse_args()
+    api.select_account(args.account or os.getenv("MAILCHIMP_ACCOUNT", ""))
     api.check_config()
     try:
         args.func(args)

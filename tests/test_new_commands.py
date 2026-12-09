@@ -245,6 +245,26 @@ def test_create_with_ga_slug_sets_tracking(fake_api):
     assert body["tracking"] == {"google_analytics": "zarijovy-newsletter"}
 
 
+def test_create_default_leaves_mailchimp_tracking(fake_api):
+    fake_api.route("GET", "/lists", LISTS)
+    fake_api.route("POST", "/campaigns", {"id": "c9"})
+    fake_api.route("GET", "/campaigns/c9", DRAFT)
+    cmd_campaign_create(_args(_create_argv("--subject", "S", "--confirm")))
+    assert "tracking" not in fake_api.calls_for("POST", "/campaigns")[0][2]
+
+
+def test_create_tracking_off_env(fake_api, monkeypatch):
+    monkeypatch.setenv("MAILCHIMP_TRACKING", "off")
+    fake_api.route("GET", "/lists", LISTS)
+    fake_api.route("POST", "/campaigns", {"id": "c9"})
+    fake_api.route("GET", "/campaigns/c9", DRAFT)
+    cmd_campaign_create(_args(_create_argv(
+        "--subject", "S", "--ga-slug", "zarijovy-newsletter", "--confirm")))
+    body = fake_api.calls_for("POST", "/campaigns")[0][2]
+    assert body["tracking"] == {"opens": True, "html_clicks": False, "text_clicks": False,
+                                "google_analytics": "zarijovy-newsletter"}
+
+
 def test_ga_slug_over_50_bytes_dies(fake_api, capsys):
     with pytest.raises(SystemExit):
         cmd_campaign_create(_args(_create_argv(

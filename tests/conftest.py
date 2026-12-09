@@ -46,6 +46,8 @@ def isolated_env(monkeypatch, tmp_path):
     monkeypatch.setattr(api, "SERVER", "us99")
     monkeypatch.setattr(api, "BASE_URL", "https://us99.api.mailchimp.com/3.0")
     monkeypatch.setattr(api, "BASE_DIR", str(tmp_path))
+    # Tests never inherit the developer's tracking policy from the real .env.
+    monkeypatch.delenv("MAILCHIMP_TRACKING", raising=False)
     # No test sleeps for real.
     monkeypatch.setattr(api.time, "sleep", lambda s: None)
 
